@@ -67,7 +67,7 @@ def _build_prompt(subreddit_name, posted_history):
         f"3. Portray yourself as someone who has repeatedly observed, tested, experienced, or deeply studied this dynamic firsthand. Confidence should come from sharp observations and lived understanding, not from claiming authority.\n"
         f"4. DO NOT sound like a coach, guru, motivational speaker, productivity influencer, corporate blogger, LinkedIn writer, or self-help marketer.\n"
         f"5. Opening must hook immediately — start with 'I' and a gripping, relatable personal admission, realization, observation, contradiction, mistake, or uncomfortable truth.\n"
-        f"6. Length: strictly 300-800 characters. No longer.\n"
+        f"6. Length: strictly 1500-2500 characters. No longer.\n"
         f"7. Use short paragraphs — maximum 2-3 lines each. Reddit readers skim.\n"
         f"8. Include 1-2 specific, actionable insights that emerge naturally from the story or observation. Avoid generic advice.\n"
         f"9. Include one counterintuitive observation that genuinely challenges common advice around the topic. The reframe should feel surprising yet obvious in hindsight.\n"

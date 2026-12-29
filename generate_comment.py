@@ -49,7 +49,7 @@ def _build_comment_prompt(post_content):
         f"   The comment should feel impossible to paste under a different post without obvious mismatch.\n\n"
 
         f"5. TARGET LENGTH:\n"
-        f"   Target 100-300 characters including spaces.\n"
+        f"   Target 150-450 characters including spaces.\n"
         f"   Use only as many words as needed.\n"
         f"   Never add filler just to reach a length target.\n\n"
 
