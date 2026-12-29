@@ -1,24 +1,9 @@
 import json
-import random
 import sys
-import time
 from pathlib import Path
 
-from dotenv import load_dotenv
-
-from common import browser
-from common.crypto import load_cookies
-from common.locators import LocatorBook, apply_auto_correct
-from common.paths import CHATGPT_COOKIES_DIR, STATUS_FILE
-
-
-def _pick_chatgpt_cookie():
-    encrypted_files = list(Path(CHATGPT_COOKIES_DIR).glob("*.encrypted"))
-    if not encrypted_files:
-        raise RuntimeError(f"[ERROR] No .encrypted cookie files found in '{CHATGPT_COOKIES_DIR}' folder")
-    chosen = random.choice(encrypted_files)
-    print(f"[OK] Randomly selected cookie file: {chosen.name}", flush=True)
-    return chosen
+from common.gemini_text import generate_text
+from common.paths import STATUS_FILE
 
 
 def _build_comment_prompt(post_content):
@@ -64,7 +49,7 @@ def _build_comment_prompt(post_content):
         f"   The comment should feel impossible to paste under a different post without obvious mismatch.\n\n"
 
         f"5. TARGET LENGTH:\n"
-        f"   Target 150-450 characters including spaces.\n"
+        f"   Target 100-300 characters including spaces.\n"
         f"   Use only as many words as needed.\n"
         f"   Never add filler just to reach a length target.\n\n"
 
@@ -80,11 +65,15 @@ def _build_comment_prompt(post_content):
         f"   - A genuine reaction\n"
         f"   Do not force a question if the comment already feels complete.\n\n"
 
-        f"8. Do not use markdown formatting such as *, **, _, bullet points, numbered lists, emojis, hashtags, or decorative characters.\n\n"
+        f"8. NO semicolons (;) anywhere in the comment. Not even one.\n\n"
 
-        f"9. Do not include greetings, introductions, disclaimers, or any text outside the JSON block.\n\n"
+        f"9. HUMAN SOUNDING IS STRICTLY MANDATORY. The comment must not sound AI-generated, polished, corporate, or motivational. Use contractions, sentence fragments, casual phrasing, and natural hesitations like a real Redditor typing on their phone.\n\n"
 
-        f"10. Avoid common AI-sounding or overused Reddit phrases such as:\n"
+        f"10. Do not use markdown formatting such as *, **, _, bullet points, numbered lists, emojis, hashtags, or decorative characters.\n\n"
+
+        f"11. Do not include greetings, introductions, disclaimers, or any text outside the JSON block.\n\n"
+
+        f"12. Avoid common AI-sounding or overused Reddit phrases such as:\n"
         f"    'you've cracked the code'\n"
         f"    'you're onto something'\n"
         f"    'this resonates'\n"
@@ -97,12 +86,12 @@ def _build_comment_prompt(post_content):
         f"    'keep it up'\n"
         f"    or similar generic filler.\n\n"
 
-        f"11. Whenever natural, move the discussion forward by adding a useful observation, personal experience, alternative perspective, or follow-up thought rather than simply agreeing.\n\n"
+        f"13. Whenever natural, move the discussion forward by adding a useful observation, personal experience, alternative perspective, or follow-up thought rather than simply agreeing.\n\n"
 
-        f"12. Valuable discussion is preferred over automatic validation.\n"
+        f"14. Valuable discussion is preferred over automatic validation.\n"
         f"    If appropriate, respectfully challenge, refine, or expand on the author's idea instead of automatically agreeing.\n\n"
 
-        f"13. Vary the structure naturally.\n"
+        f"15. Vary the structure naturally.\n"
         f"    Do not repeatedly use the same patterns such as:\n"
         f"    - Starting with 'What helped me was...'\n"
         f"    - Starting with agreement\n"
@@ -110,16 +99,16 @@ def _build_comment_prompt(post_content):
         f"    - Following the same advice → explanation → question structure\n"
         f"    Mix observations, experiences, realizations, questions, and alternative viewpoints naturally.\n\n"
 
-        f"14. Write as if you are a real Reddit user contributing to the discussion, not someone trying to maximize engagement.\n"
+        f"16. Write as if you are a real Reddit user contributing to the discussion, not someone trying to maximize engagement.\n"
         f"    The comment should feel useful, authentic, spontaneous, and believable.\n\n"
 
-        f"15. Prioritize comments that earn replies and upvotes because they add value, insight, perspective, relatability, or useful experience—not because they are excessively positive.\n\n"
+        f"17. Prioritize comments that earn replies and upvotes because they add value, insight, perspective, relatability, or useful experience—not because they are excessively positive.\n\n"
 
-        f"16. Prefer adding a new observation, distinction, implication, or perspective rather than simply rephrasing the author's point.\n"
+        f"18. Prefer adding a new observation, distinction, implication, or perspective rather than simply rephrasing the author's point.\n"
         f"    Avoid comments that mainly summarize, paraphrase, or restate what was already said in the post.\n"
         f"    Whenever possible, contribute a thought that expands, refines, challenges, or deepens the discussion.\n\n"
 
-        f"17. NATURAL OPENING RULE:\n"
+        f"19. NATURAL OPENING RULE:\n"
         f"   Do not begin the comment with meta-analysis phrases that summarize the post.\n\n"
 
         f"   Avoid openings such as:\n"
@@ -149,54 +138,21 @@ def _build_comment_prompt(post_content):
     )
 
 
-def _extract_code_block_text(book):
-    """Poll the ChatGPT code block until the response is fully written."""
-    for attempt in range(1, 6):
-        print(f"[STEP] Checking code block locator (Attempt {attempt}/5)...", flush=True)
-
-        code_block_locator = book.resolve("code_block")
-        if code_block_locator is not None:
-            print("[OK] Code block visible, parsing live text size variations...", flush=True)
-
-            last_length = 0
-            max_check_cycles = 15
-
-            for cycle in range(max_check_cycles):
-                time.sleep(15)
-
-                current_text = code_block_locator.inner_text().strip()
-                current_length = len(current_text)
-
-                print(
-                    f"[STREAM INFO] Cycle {cycle + 1}: Previous Length = {last_length}, "
-                    f"Current Length = {current_length}",
-                    flush=True,
-                )
-
-                if current_length > 0 and current_length == last_length:
-                    print("[OK] Content generation is fully finished and finalized.", flush=True)
-                    return current_text
-
-                last_length = current_length
-
-        if attempt < 5:
-            print("[WARNING] Code block not written yet or not found. Next retry window...", flush=True)
-            browser.wait("random")
-        else:
-            print("[ERROR] Max retries reached. Streaming did not complete. Exiting script...", flush=True)
-            return None
-
-    return None
+def _extract_json_block(text: str) -> str:
+    """Extract a JSON object from a ```json code block or raw text."""
+    if "```json" in text:
+        text = text.split("```json", 1)[1]
+    if "```" in text:
+        text = text.split("```", 1)[0]
+    return text.strip()
 
 
 def run():
     print("[START] Script started", flush=True)
 
-    apply_auto_correct()
-
-    # =========================
-    # STATUS CHECKS
-    # =========================
+    # ========================================================
+    # STATUS JSON VALIDATION
+    # ========================================================
     status_path = Path(STATUS_FILE)
     if not status_path.exists():
         raise FileNotFoundError(f"[ERROR] Status file {STATUS_FILE} not found.")
@@ -221,109 +177,36 @@ def run():
         print("[ERROR] Missing content_of_post_to_comment or link_to_post_to_comment in status.json.", flush=True)
         sys.exit(1)
 
-    print("[OK] Prerequisite status checks passed. Initializing cookies...", flush=True)
+    print("[OK] Prerequisite status checks passed. Sending comment generation prompt to Gemini...", flush=True)
 
-    cookies = load_cookies(_pick_chatgpt_cookie())
-
-    pw, pw_cm = browser.start_playwright()
-    browser_instance = None
-    page = None
+    prompt = _build_comment_prompt(post_text)
 
     try:
-        browser_instance = browser.launch_browser(pw)
-        context = browser.new_context(browser_instance)
-        context.add_cookies(cookies)
-        page = context.new_page()
-        print("[OK] Cookies added successfully", flush=True)
-
-        book = LocatorBook("chatgpt_locators", page)
-
-        print("[STEP] Opening ChatGPT Main URL...", flush=True)
-        page.goto("https://chatgpt.com/", wait_until="load")
-        print("[OK] URL opened successfully (Logged In)", flush=True)
-
-        # Random wait after page load
-        browser.wait("random")
-
-        # CHECK LOGIN SUCCESS VIA USER PROFILE BUTTON
-        print("[STEP] Checking login success via profile button...", flush=True)
-        profile_button = book.resolve("profile_button")
-        if profile_button is not None:
-            label = profile_button.get_attribute("aria-label") or "User Account"
-            print(f"[OK] LOGIN SUCCESS: Profile button found -> '{label}'", flush=True)
-        else:
-            print("[WARNING] Profile button not detected directly, proceeding with caution...", flush=True)
-
-        # AUTOMATION FLOW
-        print("[STEP] Locating chat textbox...", flush=True)
-        book.click("chatgpt_textbox", purpose="the main ChatGPT message input textbox")
-        print("[OK] Textbox located and clicked successfully.", flush=True)
-
-        browser.wait("absolute")
-
-        prompt = _build_comment_prompt(post_text)
-
-        print("[STEP] Entering comment generation prompt into textbox...", flush=True)
-        book.fill("chatgpt_textbox", prompt, purpose="the main ChatGPT message input textbox")
-        browser.wait("absolute")
-
-        print("[STEP] Locating and clicking send button...", flush=True)
-        book.click("send_button", purpose="the send button next to the ChatGPT message input")
-
-        # Initial wait for generation to start
-        browser.wait("random")
-
-        # Wait for the generated JSON code block to finish writing
-        print("[STEP] Waiting for generated JSON code block to complete writing (15s checks)...", flush=True)
-        json_content = _extract_code_block_text(book)
-
-        if json_content:
-            try:
-                parsed = json.loads(json_content)
-                cleaned_comment = parsed["comment"].strip()
-
-                print("[STEP] Updating status.json with the generated comment...", flush=True)
-                status_data["comment"] = cleaned_comment
-                status_data["comment_generated"] = True
-
-                with status_path.open("w", encoding="utf-8") as sf:
-                    json.dump(status_data, sf, indent=4)
-
-                print("[OK] Status updated successfully.", flush=True)
-                print(f"[INFO] Generated Comment:\n{cleaned_comment}", flush=True)
-
-            except json.JSONDecodeError as je:
-                print(f"[ERROR] Content JSON parse failed: {je}. Exiting script...", flush=True)
-                browser.report_error(page)
-                sys.exit(1)
-        else:
-            print("[ERROR] Save skipped because no data was fetched. Exiting script...", flush=True)
-            browser.report_error(page)
-            sys.exit(1)
-
-        print("[STEP] Performing random wait before normal browser closure...", flush=True)
-        browser.wait("absolute")
-
-    except SystemExit:
-        raise
+        raw_text = generate_text(prompt)
     except Exception as e:
-        print("[ERROR]", e, flush=True)
-        browser.report_error(page)
+        print(f"[ERROR] Gemini text generation failed: {e}. Exiting script...", flush=True)
         sys.exit(1)
 
-    finally:
-        if browser_instance:
-            try:
-                browser_instance.close()
-            except Exception:
-                pass
+    try:
+        print("[STEP] Parsing comment as JSON...", flush=True)
+        parsed = json.loads(_extract_json_block(raw_text))
+        cleaned_comment = parsed["comment"].strip()
 
-        try:
-            pw_cm.__exit__(None, None, None)
-        except Exception:
-            pass
+        print("[STEP] Updating status.json with the generated comment...", flush=True)
+        status_data["comment"] = cleaned_comment
+        status_data["comment_generated"] = True
 
-        print("[DONE] Script finished", flush=True)
+        with status_path.open("w", encoding="utf-8") as sf:
+            json.dump(status_data, sf, indent=4)
+
+        print("[OK] Status updated successfully.", flush=True)
+        print(f"[INFO] Generated Comment:\n{cleaned_comment}", flush=True)
+
+    except (json.JSONDecodeError, KeyError) as je:
+        print(f"[ERROR] Comment JSON parse failed: {je}. Exiting script...", flush=True)
+        sys.exit(1)
+
+    print("[DONE] Script finished", flush=True)
 
 
 if __name__ == "__main__":

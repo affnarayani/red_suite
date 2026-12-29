@@ -13,7 +13,6 @@ JSON_DIR = ROOT / "json"
 LOCATORS_DIR = ROOT / "locators"
 ERROR_DIR = ROOT / "error"
 DATA_DIR = ROOT / "data"
-CHATGPT_COOKIES_DIR = ROOT / "chatgpt_cookies"
 REDDIT_COOKIES_DIR = ROOT / "reddit_cookies"
 
 # Config / state files
@@ -29,9 +28,6 @@ BANNED_FILE = DATA_DIR / "banned.txt"
 
 # Encrypted cookies
 REDDIT_COOKIES_FILE = REDDIT_COOKIES_DIR / "reddit_cookies.json.encrypted"
-
-# Locators
-CHANGED_LOCATORS_FILE = LOCATORS_DIR / "changed_locators.json"
 
 # Error screenshot (single fixed file, replaced on every run)
 SCREENSHOT_FILE = ERROR_DIR / "error_screenshot.png"

@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 from common import browser
 from common.config import CONFIG
 from common.crypto import load_cookies
-from common.locators import LocatorBook, apply_auto_correct
+from common.locators import LocatorBook
 from common.paths import BANNED_FILE, REDDIT_COOKIES_FILE, SUBREDDITS_FILE
 
 
@@ -52,8 +52,6 @@ def _parse_stat_value(val_str: str) -> int:
 
 def run():
     print("[START] Reddit Target Hunter Script Activated.", flush=True)
-
-    apply_auto_correct()
 
     scraper_cfg = CONFIG["scraper"]
     search_url = scraper_cfg["search_url"]

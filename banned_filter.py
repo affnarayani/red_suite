@@ -8,14 +8,12 @@ from dotenv import load_dotenv
 
 from common import browser
 from common.crypto import load_cookies
-from common.locators import LocatorBook, apply_auto_correct
+from common.locators import LocatorBook
 from common.paths import BANNED_FILE, REDDIT_COOKIES_FILE, SUBREDDITS_FILE
 
 
 def run():
     print("[START] Script started", flush=True)
-
-    apply_auto_correct()
 
     cookies = load_cookies(REDDIT_COOKIES_FILE)
     print(f"[OK] Total cookies loaded: {len(cookies)}", flush=True)

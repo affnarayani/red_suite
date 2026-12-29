@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 
 from common import browser
 from common.crypto import load_cookies
-from common.locators import LocatorBook, apply_auto_correct
+from common.locators import LocatorBook
 from common.paths import (
     POSTED_FILE,
     REDDIT_COOKIES_FILE,
@@ -25,9 +25,6 @@ def _clean_subreddit(subreddit_name):
 
 def run():
     print("[START] Script started", flush=True)
-
-    # Apply any pending locator auto-corrections before running.
-    apply_auto_correct()
 
     # 1. Check status.json first
     status_path = Path(STATUS_FILE)

@@ -1,21 +1,10 @@
 import json
 import random
 import sys
-import time
 from pathlib import Path
 
-from dotenv import load_dotenv
-
-from common import browser
-from common.crypto import load_cookies
-from common.locators import LocatorBook, apply_auto_correct
-from common.paths import (
-    CHATGPT_COOKIES_DIR,
-    POSTED_FILE,
-    REDDIT_POST_FILE,
-    STATUS_FILE,
-    SUBREDDITS_FILE,
-)
+from common.gemini_text import generate_text
+from common.paths import POSTED_FILE, REDDIT_POST_FILE, STATUS_FILE, SUBREDDITS_FILE
 
 
 def _get_random_subreddit() -> str:
@@ -46,13 +35,13 @@ def _get_posted_history():
         return []
 
 
-def _pick_chatgpt_cookie():
-    encrypted_files = list(Path(CHATGPT_COOKIES_DIR).glob("*.encrypted"))
-    if not encrypted_files:
-        raise RuntimeError(f"[ERROR] No .encrypted cookie files found in '{CHATGPT_COOKIES_DIR}' folder")
-    chosen = random.choice(encrypted_files)
-    print(f"[OK] Randomly selected cookie file: {chosen.name}", flush=True)
-    return chosen
+def _extract_json_block(text: str) -> str:
+    """Extract a JSON object from a ```json code block or raw text."""
+    if "```json" in text:
+        text = text.split("```json", 1)[1]
+    if "```" in text:
+        text = text.split("```", 1)[0]
+    return text.strip()
 
 
 def _build_prompt(subreddit_name, posted_history):
@@ -78,15 +67,15 @@ def _build_prompt(subreddit_name, posted_history):
         f"3. Portray yourself as someone who has repeatedly observed, tested, experienced, or deeply studied this dynamic firsthand. Confidence should come from sharp observations and lived understanding, not from claiming authority.\n"
         f"4. DO NOT sound like a coach, guru, motivational speaker, productivity influencer, corporate blogger, LinkedIn writer, or self-help marketer.\n"
         f"5. Opening must hook immediately — start with 'I' and a gripping, relatable personal admission, realization, observation, contradiction, mistake, or uncomfortable truth.\n"
-        f"6. Length: strictly 1500-2500 characters. No longer.\n"
-        f"7. Use short paragraphs — maximum 3-4 lines each. Reddit readers skim.\n"
-        f"8. Include 2-3 specific, highly actionable insights. The insights must emerge naturally from the story, observation, or experience. Avoid generic advice.\n"
-        f"9. Include a counterintuitive observation that genuinely challenges common advice around the topic. The reframe should feel surprising yet obvious in hindsight, not like a motivational slogan.\n"
-        f"10. Before the ending question, add a short closing reflection — 1-2 lines showing maturity, nuance, and a more evolved understanding of the issue.\n"
-        f"11. End with an open question designed to invite genuine discussion and personal experiences.\n"
-        f"12. Tone: like talking to a smart friend who respects your perspective, not teaching a rigid academic class.\n"
-        f"13. NO bullet point walls — maximum one set of 2-3 points in the entire post.\n"
-        f"14. Avoid sounding polished for the sake of sounding smart. Slight imperfections, hesitations, and natural human phrasing are welcome.\n"
+        f"6. Length: strictly 300-800 characters. No longer.\n"
+        f"7. Use short paragraphs — maximum 2-3 lines each. Reddit readers skim.\n"
+        f"8. Include 1-2 specific, actionable insights that emerge naturally from the story or observation. Avoid generic advice.\n"
+        f"9. Include one counterintuitive observation that genuinely challenges common advice around the topic. The reframe should feel surprising yet obvious in hindsight.\n"
+        f"10. End with an open question designed to invite genuine discussion and personal experiences.\n"
+        f"11. Tone: like talking to a friend, not teaching a class. Write exactly like a real Redditor would — casual, imperfect, conversational.\n"
+        f"12. NO semicolons (;) anywhere in the post. Not even one.\n"
+        f"13. HUMAN SOUNDING IS STRICTLY MANDATORY. The post must not sound AI-generated, polished, corporate, or motivational. Use contractions, sentence fragments, casual phrasing, and natural hesitations like a real person typing on their phone.\n"
+        f"14. NO bullet point walls. No numbered lists. No emojis. No hashtags.\n"
         f"15. Every major insight should emerge from a concrete observation, habit, behavior, mistake, conversation, pattern, or real-world moment — not from abstract life advice.\n"
         f"16. Prefer specificity over wisdom. One oddly specific observation is more valuable than three generic truths.\n"
         f"17. Include at least ONE highly specific detail such as:\n"
@@ -119,52 +108,8 @@ def _build_prompt(subreddit_name, posted_history):
     )
 
 
-def _extract_code_block_text(book):
-    """Poll the ChatGPT code block until the JSON response is fully written."""
-    for attempt in range(1, 6):
-        print(f"[STEP] Checking code block locator (Attempt {attempt}/5)...", flush=True)
-
-        code_block_locator = book.resolve("code_block")
-        if code_block_locator is not None:
-            print("[OK] Code block visible, parsing live text size variations...", flush=True)
-
-            last_length = 0
-            max_check_cycles = 15
-
-            for cycle in range(max_check_cycles):
-                time.sleep(15)
-
-                current_text = code_block_locator.inner_text().strip()
-                current_length = len(current_text)
-
-                print(
-                    f"[STREAM INFO] Cycle {cycle + 1}: Previous Length = {last_length}, "
-                    f"Current Length = {current_length}",
-                    flush=True,
-                )
-
-                if current_length > 0 and current_length == last_length:
-                    if current_text.endswith("}"):
-                        print("[OK] Content generation is fully finished and finalized.", flush=True)
-                        return current_text
-                    print("[WARNING] Text generation paused but JSON bracket '}' is missing. Waiting further...", flush=True)
-
-                last_length = current_length
-
-        if attempt < 5:
-            print("[WARNING] Code block not written yet or not found. Next retry window...", flush=True)
-            browser.wait("random")
-        else:
-            print("[ERROR] Max retries reached. Streaming did not complete. Exiting script...", flush=True)
-            return None
-
-    return None
-
-
 def run():
     print("[START] Script started", flush=True)
-
-    apply_auto_correct()
 
     # =========================
     # STATUS CHECK
@@ -200,121 +145,42 @@ def run():
         print(f"[ERROR] Failed to read configuration files: {e}", flush=True)
         sys.exit(1)
 
-    cookies = load_cookies(_pick_chatgpt_cookie())
-    print(f"[OK] Total cookies loaded: {len(cookies)}", flush=True)
-
-    pw, pw_cm = browser.start_playwright()
-    browser_instance = None
-    page = None
+    prompt = _build_prompt(subreddit_name, posted_history)
+    print("[STEP] Sending content generation prompt to Gemini...", flush=True)
 
     try:
-        browser_instance = browser.launch_browser(pw)
-        context = browser.new_context(browser_instance)
-        context.add_cookies(cookies)
-        page = context.new_page()
-        print("[OK] Cookies added successfully", flush=True)
-
-        book = LocatorBook("chatgpt_locators", page)
-
-        print("[STEP] Opening ChatGPT Main URL...", flush=True)
-        page.goto("https://chatgpt.com/", wait_until="load")
-        print("[OK] URL opened successfully (Logged In)", flush=True)
-
-        # Random wait after page load
-        browser.wait("random")
-
-        # CHECK LOGIN SUCCESS VIA USER PROFILE BUTTON
-        print("[STEP] Checking login success via profile button...", flush=True)
-        profile_button = book.resolve("profile_button")
-        if profile_button is not None:
-            label = profile_button.get_attribute("aria-label") or "User Account"
-            print(f"[OK] LOGIN SUCCESS: Profile button found -> '{label}'", flush=True)
-        else:
-            print("[WARNING] Profile button not detected directly, proceeding with caution...", flush=True)
-
-        # AUTOMATION FLOW
-        print("[STEP] Locating chat textbox...", flush=True)
-        book.click("chatgpt_textbox", purpose="the main ChatGPT message input textbox")
-        print("[OK] Textbox located and clicked successfully.", flush=True)
-
-        browser.wait("absolute")
-
-        prompt = _build_prompt(subreddit_name, posted_history)
-
-        print("[STEP] Entering prompt into textbox...", flush=True)
-        book.fill("chatgpt_textbox", prompt, purpose="the main ChatGPT message input textbox")
-        browser.wait("absolute")
-
-        print("[STEP] Locating and clicking send button...", flush=True)
-        book.click("send_button", purpose="the send button next to the ChatGPT message input")
-
-        # Initial wait for generation to start
-        browser.wait("random")
-
-        # Wait for the generated JSON code block to finish writing
-        print("[STEP] Waiting for generated JSON code block to complete writing (15s checks)...", flush=True)
-        json_content = _extract_code_block_text(book)
-
-        # JSON parsing, validation and Topic Saving
-        if json_content:
-            try:
-                print("[STEP] Parsing content as JSON...", flush=True)
-                if json_content.startswith("```json"):
-                    json_content = json_content.split("```json", 1)[1]
-                if json_content.endswith("```"):
-                    json_content = json_content.rsplit("```", 1)[0]
-
-                parsed_json = json.loads(json_content.strip())
-
-                final_ordered_json = {
-                    "subreddit": subreddit_name,
-                    "title": parsed_json.get("title", ""),
-                    "body": parsed_json.get("body", ""),
-                }
-
-                print(f"[STEP] Saving ordered dictionary to {REDDIT_POST_FILE}...", flush=True)
-                with article_file.open("w", encoding="utf-8") as f:
-                    json.dump(final_ordered_json, f, indent=4, ensure_ascii=False)
-                print(f"[OK] Article successfully saved to {REDDIT_POST_FILE} with subreddit key on top", flush=True)
-
-                print("[STEP] Updating status.json...", flush=True)
-                status_data["content_generated"] = True
-                with status_file.open("w", encoding="utf-8") as f:
-                    json.dump(status_data, f, indent=4, ensure_ascii=False)
-                print("[OK] status.json successfully updated (content_generated=True)", flush=True)
-
-            except json.JSONDecodeError as je:
-                print(f"[ERROR] Content JSON parse failed: {je}. Exiting script...", flush=True)
-                browser.report_error(page)
-                sys.exit(1)
-        else:
-            print("[ERROR] Save skipped because no data was fetched. Exiting script...", flush=True)
-            browser.report_error(page)
-            sys.exit(1)
-
-        print("[STEP] Performing random wait before normal browser closure...", flush=True)
-        browser.wait("absolute")
-
-    except SystemExit:
-        raise
+        raw_text = generate_text(prompt)
     except Exception as e:
-        print("[ERROR]", e, flush=True)
-        browser.report_error(page)
+        print(f"[ERROR] Gemini text generation failed: {e}. Exiting script...", flush=True)
         sys.exit(1)
 
-    finally:
-        if browser_instance:
-            try:
-                browser_instance.close()
-            except Exception:
-                pass
+    try:
+        print("[STEP] Parsing content as JSON...", flush=True)
+        json_content = _extract_json_block(raw_text)
+        parsed_json = json.loads(json_content)
 
-        try:
-            pw_cm.__exit__(None, None, None)
-        except Exception:
-            pass
+        final_ordered_json = {
+            "subreddit": subreddit_name,
+            "title": parsed_json.get("title", ""),
+            "body": parsed_json.get("body", ""),
+        }
 
-        print("[DONE] Script finished", flush=True)
+        print(f"[STEP] Saving ordered dictionary to {REDDIT_POST_FILE}...", flush=True)
+        with article_file.open("w", encoding="utf-8") as f:
+            json.dump(final_ordered_json, f, indent=4, ensure_ascii=False)
+        print(f"[OK] Article successfully saved to {REDDIT_POST_FILE} with subreddit key on top", flush=True)
+
+        print("[STEP] Updating status.json...", flush=True)
+        status_data["content_generated"] = True
+        with status_file.open("w", encoding="utf-8") as f:
+            json.dump(status_data, f, indent=4, ensure_ascii=False)
+        print("[OK] status.json successfully updated (content_generated=True)", flush=True)
+
+    except json.JSONDecodeError as je:
+        print(f"[ERROR] Content JSON parse failed: {je}. Exiting script...", flush=True)
+        sys.exit(1)
+
+    print("[DONE] Script finished", flush=True)
 
 
 if __name__ == "__main__":

@@ -1,47 +1,51 @@
-name: 2C. Upvote and Comment
+name: 1B. Post
 
 on:
+  schedule:
+    - cron: '30 0,7,14,21 * * *' # Automatically runs once every 7 hours
   workflow_dispatch:
   workflow_run:
-    workflows: ["2B. Generate Comment"] # When the 'Generate Comment' workflow completes, this will trigger
+    workflows: ["1A. Generate Content"]
     types:
       - completed
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
-permissions:
-  contents: write # Grants permission to modify and push json state changes back to the repository
-
 jobs:
-  run-automation:
+  post-automation:
     runs-on: ubuntu-latest
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
 
+    # CRITICAL: Grant permission to modify and push files to the repo
+    permissions:
+      contents: write
+
     steps:
-      # 1. Fetch the latest code and state from the repository
-      # Full history fetch prevents rebase conflicts
-      - name: Checkout Repository
+      # 1. Checkout repository code
+      - name: Checkout Repository Code
         uses: actions/checkout@v5
         with:
-          token: ${{ secrets.PAT_TOKEN || secrets.GITHUB_TOKEN }}
-          fetch-depth: 0
+          fetch-depth: 0 # Full history fetch for safe persistent push
 
-      # 2. Configure Python Environment
+      # 2. Set up Python environment
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
           python-version: '3.11'
           cache: 'pip'
 
+      # 3. Configure Git author identity
       - name: Configure Git
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
 
-      - name: Pull Latest Changes (Maintain Persistence)
+      # 4. Pull Latest Changes (so it runs on up-to-date code/files)
+      - name: Pull Latest Changes
         run: |
-          git pull origin ${GITHUB_REF_NAME} --rebase
+          BRANCH_NAME="${GITHUB_REF_NAME:-main}"
+          git pull origin "$BRANCH_NAME" --rebase
 
       - name: Install and Start Cloudflare WARP (TUN Global Mode)
         run: |
@@ -70,47 +74,48 @@ jobs:
           # 7. Verify if the pure system IP has changed or not
           curl https://cloudflare.com/cdn-cgi/trace
 
-      # 3. Install required packages from requirements.txt
       - name: Install Dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      # 4. Set up Playwright Chromium browser and its system binaries
       - name: Install Playwright and System Dependencies
         run: |
-          python -m playwright install --with-deps chromium
+          playwright install chromium --with-deps
 
-      # 5. Run the core automation script (Clean Headless Execution)
-      - name: Run Reddit Upvote and Comment Script
+      - name: Run Post Script
         env:
           DECRYPT_KEY: ${{ secrets.DECRYPT_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          python upvote_comment.py
+          python post.py
 
-      # 6. Commit and Push Any Changes (Safe State Sync)
-      - name: Commit and Push Any Changes
-        if: always() # Always run so that if a partial run occurred, state gets saved
+      - name: Upload Error Screenshot
+        if: failure() # Run only if python script crashes
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-error-screenshot
+          path: error/error_screenshot.png
+          if-no-files-found: ignore
+
+      - name: Commit and Push Changes (If updated)
+        if: always() # Always check so that if updates occurred, they get saved
         run: |
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "github-actions[bot]@users.noreply.github.com"
-
           BRANCH_NAME="${GITHUB_REF_NAME:-main}"
 
           # Pull latest remote state first, taking remote version on conflict
           # This prevents rebase conflicts when multiple workflows edit the same files
           git pull origin "$BRANCH_NAME" --strategy-option=theirs || true
 
-          # Only stage the intended files
+          [ -f json/posted.json ] && git add json/posted.json
           [ -f json/status.json ] && git add json/status.json
-          [ -f json/commented.json ] && git add json/commented.json
+          [ -f json/reddit_post.json ] && git add json/reddit_post.json
           [ -d locators ] && git add locators/
 
-          # Check if there are any staged modifications before performing the commit step
           if git diff --staged --quiet; then
-            echo "No new changes to commit."
+            echo "[INFO] No changes detected. Skipping push."
           else
-            git commit -m "chore: update automation history state [skip ci]"
+            echo "[OK] Changes detected. Committing and pushing updates..."
+            git commit -m "Automated: Update story history and clear workflow status"
             git push origin "$BRANCH_NAME"
           fi
